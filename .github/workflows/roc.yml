@@ -1,0 +1,18 @@
+# Roc computations in the compute service: cell.ts and the cages beside it.
+name: roc
+
+on:
+  push:
+    branches: [roc-0.1]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.9.7
+      - working-directory: services/compute
+        run: deno test -A --unstable-worker-options cell_test.ts cage_test.ts
