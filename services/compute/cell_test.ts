@@ -47,6 +47,56 @@ Deno.test("a Roc cell answers the service as the Jessie module it replaces", asy
   }
 });
 
+const NEAR = new URL("./testdata/near-duplicates.js", import.meta.url).pathname;
+const NEAR_JESSIE = `export const reads = ["flashcard"];
+export const queries = {};
+export const plan = () => [];
+const distance = (a, b, limit) => {
+  if (Math.abs(a.length - b.length) > limit) return limit + 1;
+  let prev = [];
+  for (let j = 0; j <= b.length; j++) prev.push(j);
+  for (let i = 0; i < a.length; i++) {
+    const cur = [i + 1];
+    let low = i + 1;
+    for (let k = 0; k < b.length; k++) {
+      const v = Math.min(prev[k] + (a[i] === b[k] ? 0 : 1), prev[k + 1] + 1, cur[k] + 1);
+      if (v < low) low = v;
+      cur.push(v);
+    }
+    if (low > limit) return limit + 1;
+    prev = cur;
+  }
+  return Math.min(prev[b.length], limit + 1);
+};
+export const finish = ({ flashcard }) => {
+  const pairs = [];
+  for (let i = 0; i < flashcard.length; i++) {
+    for (let j = i + 1; j < flashcard.length; j++) {
+      const d = distance(flashcard[i].front, flashcard[j].front, 2);
+      if (d <= 2) pairs.push({ a: flashcard[i].id, b: flashcard[j].id, distance: d });
+    }
+  }
+  return { pairs };
+};
+`;
+
+// A computation bound by its loops, where the cell's cost is no longer the
+// boundary's: its answer must still be the Jessie's, pair for pair.
+Deno.test("a Roc cell with loops answers as its Jessie on a deck of near copies", async () => {
+  const jessieFile = await Deno.makeTempFile({ suffix: ".js" });
+  await Deno.writeTextFile(jessieFile, NEAR_JESSIE);
+  const cell = await admit(NEAR, []);
+  const jessie = await admit(jessieFile, []);
+  let s = 7;
+  const letter = () => String.fromCharCode(97 + (s = (s * 48271) % 2147483647) % 6);
+  const flashcard = Array.from({ length: 120 }, (_, i) => ({ id: `c${i}`, front: Array.from({ length: 2 + (i % 5) }, letter).join("") }));
+  const answer = await run(NEAR, cell.compiled, { flashcard });
+  assertEquals(answer, await run(jessieFile, jessie.compiled, { flashcard }));
+  // Six letters and short fronts: plenty of pairs at each distance.
+  const distances = new Set((answer.out as { pairs: { distance: number }[] }).pairs.map((p) => p.distance));
+  assertEquals([...distances].sort(), [0, 1, 2]);
+});
+
 Deno.test("a Roc cell is endowed with nothing, and its crash names its file", async () => {
   await assertRejects(() => admit(CELL, ["Crypto"]), Error, "endowed with nothing");
   const { compiled } = await admit(CELL, []);
