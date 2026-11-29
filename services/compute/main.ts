@@ -44,6 +44,11 @@
 //     TextDecoder, URL, URLSearchParams, Cheerio, Pdf and Xlsx. One used undeclared
 //     throws.
 //
+// Or the module is a Roc cell, pronto's emission of a `.roc` computation
+// (pronto's docs/roc.md): its first line carries a wasm module that imports
+// nothing but its crash report, which cell.ts runs in cage.ts's place, with
+// no endowments and answering the same reads, queries, plan and finish.
+//
 // The service loads every computation at startup and dies on one it refuses;
 // admit.ts loads them as it does, for a lint to refuse them first.
 //
@@ -96,8 +101,7 @@ import {
   objectFromStructValue,
   stringFromValue,
 } from "npm:@duckdb/node-api@1.5.6-r.1";
-import type { ModuleSource } from "npm:@endo/module-source@1.4.0";
-import { admit, Cage, IDENTIFIER, type Job, normalizeSelect, Runner, strictJson } from "./workers.ts";
+import { admit, Cage, type Compiled, IDENTIFIER, type Job, normalizeSelect, Runner, strictJson } from "./workers.ts";
 
 const RPC_IDENTIFIER = /^[a-z_][a-z0-9_]{0,62}$/;
 
@@ -229,7 +233,7 @@ export class Computation implements Runnable {
     readonly name: string,
     readonly to: string[],
     readonly file: string,
-    private compiled: ModuleSource,
+    private compiled: Compiled,
     readonly reads: string[],
     private queries: Record<string, string>,
     private wasm: Set<string>,

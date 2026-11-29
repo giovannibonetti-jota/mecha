@@ -1,11 +1,12 @@
-// The workers a computation runs in: a fresh cage (cage.ts) per run for its
-// module, and a bounded worker pool (job.ts) for wasm jobs, all without
+// The workers a computation runs in: a fresh cage (cage.ts, or cell.ts for a
+// Roc cell) per run for its module, and a bounded worker pool (job.ts) for wasm jobs, all without
 // permissions; and the module's admission, compiled once and loaded in a cage.
 
 import { validateQueryStages, type StagedQueries } from "./query-stages.ts";
 import { ModuleSource } from "npm:@endo/module-source@1.4.0";
 import { endowable } from "./language.ts";
 import { normalizeSelect } from "./wasm-select.ts";
+import { BUNDLE, cellName } from "./roc-cell.js";
 export { normalizeSelect } from "./wasm-select.ts";
 
 const sha256 = async (bytes: Uint8Array<ArrayBuffer>): Promise<string> =>
@@ -50,11 +51,12 @@ function reply(worker: Worker, message: unknown): Promise<Record<string, unknown
 
 /** One run of a computation's module: loaded, asked, and terminated. */
 export class Cage {
-  private worker = new Worker(new URL("./cage.ts", import.meta.url), NONE);
+  private worker?: Worker;
 
   constructor(private file: string) {}
 
   async ask(message: unknown): Promise<Record<string, unknown>> {
+    if (this.worker === undefined) throw new Error(`computation ${this.file}: asked before it was loaded`);
     const answer = await reply(this.worker, message);
     if ("error" in answer) throw new Error(`computation ${this.file}: ${answer.error}`);
     return answer;
@@ -62,20 +64,31 @@ export class Cage {
 
   /** The module, as `compile` made it, loaded with the endowments it declares:
    * its reads and queries, as data. */
-  async load(compiled: ModuleSource, endowments: string[]): Promise<{ reads: unknown; queries: unknown; queryStages?: unknown }> {
-    const { reads, queries, queryStages } = await this.ask({ source: compiled, file: this.file, endowments });
+  async load(compiled: Compiled, endowments: string[]): Promise<{ reads: unknown; queries: unknown; queryStages?: unknown }> {
+    const cell = "cell" in compiled;
+    this.worker = new Worker(new URL(cell ? "./cell.ts" : "./cage.ts", import.meta.url), NONE);
+    const { reads, queries, queryStages } = await this.ask(
+      cell ? { cell: compiled.cell, bundle: compiled.bundle, file: this.file, endowments } : { source: compiled, file: this.file, endowments },
+    );
     return { reads, queries, ...(queryStages === undefined ? {} : { queryStages }) };
   }
 
   close() {
-    this.worker.terminate();
+    this.worker?.terminate();
   }
 }
 
-/** `source` compiled for the cage. Compiled here: Babel reads the environment,
+/** A module as a cage loads it: Jessie compiled for cage.ts, or a Roc cell's
+ * entry and its directory's bundle for cell.ts. */
+export type Compiled = ModuleSource | { cell: string; bundle: Uint8Array };
+
+/** `source` compiled for the cage, or the Roc cell its header names with the
+ * bundle beside `file`. Compiled here: Babel reads the environment,
  * which the cage cannot. What the cage gets is data, a program it evaluates in
  * its compartment. */
-export function compile(file: string, source: string): ModuleSource {
+export function compile(file: string, source: string): Compiled {
+  const cell = cellName(source);
+  if (cell !== null) return { cell, bundle: Deno.readFileSync(new URL(BUNDLE, new URL(file, `file://${Deno.cwd()}/`))) };
   try {
     return new ModuleSource(source, file);
   } catch (e) {
@@ -85,7 +98,7 @@ export function compile(file: string, source: string): ModuleSource {
 
 /** A module the cage admits: compiled, loaded, exporting the contract's
  * names, its reads table names and its queries SQL (main.ts). */
-export type Admitted = { compiled: ModuleSource; reads: string[]; queries: Record<string, string>; queryStages?: StagedQueries };
+export type Admitted = { compiled: Compiled; reads: string[]; queries: Record<string, string>; queryStages?: StagedQueries };
 
 /** A table name the service quotes nowhere. */
 export const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
