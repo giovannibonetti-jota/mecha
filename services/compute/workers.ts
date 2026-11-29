@@ -6,7 +6,7 @@ import { validateQueryStages, type StagedQueries } from "./query-stages.ts";
 import { ModuleSource } from "npm:@endo/module-source@1.4.0";
 import { endowable } from "./language.ts";
 import { normalizeSelect } from "./wasm-select.ts";
-import { cellBytes } from "./roc-cell.js";
+import { BUNDLE, cellName } from "./roc-cell.js";
 export { normalizeSelect } from "./wasm-select.ts";
 
 const sha256 = async (bytes: Uint8Array<ArrayBuffer>): Promise<string> =>
@@ -68,7 +68,7 @@ export class Cage {
     const cell = "cell" in compiled;
     this.worker = new Worker(new URL(cell ? "./cell.ts" : "./cage.ts", import.meta.url), NONE);
     const { reads, queries, queryStages } = await this.ask(
-      cell ? { cell: compiled.cell, file: this.file, endowments } : { source: compiled, file: this.file, endowments },
+      cell ? { cell: compiled.cell, bundle: compiled.bundle, file: this.file, endowments } : { source: compiled, file: this.file, endowments },
     );
     return { reads, queries, ...(queryStages === undefined ? {} : { queryStages }) };
   }
@@ -79,15 +79,16 @@ export class Cage {
 }
 
 /** A module as a cage loads it: Jessie compiled for cage.ts, or a Roc cell's
- * wasm for cell.ts. */
-export type Compiled = ModuleSource | { cell: Uint8Array };
+ * entry and its directory's bundle for cell.ts. */
+export type Compiled = ModuleSource | { cell: string; bundle: Uint8Array };
 
-/** `source` compiled for the cage, or the wasm its Roc cell header carries. Compiled here: Babel reads the environment,
+/** `source` compiled for the cage, or the Roc cell its header names with the
+ * bundle beside `file`. Compiled here: Babel reads the environment,
  * which the cage cannot. What the cage gets is data, a program it evaluates in
  * its compartment. */
 export function compile(file: string, source: string): Compiled {
-  const cell = cellBytes(source);
-  if (cell !== null) return { cell };
+  const cell = cellName(source);
+  if (cell !== null) return { cell, bundle: Deno.readFileSync(new URL(BUNDLE, new URL(file, `file://${Deno.cwd()}/`))) };
   try {
     return new ModuleSource(source, file);
   } catch (e) {
